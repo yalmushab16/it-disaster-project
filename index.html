@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Command Center Banjir Sintang — DAS Kapuas-Melawi</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    header {
+      background: #1e293b; border-bottom: 1px solid #334155; padding: 10px 18px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.3px; color: #f8fafc; }
+    .brand p { font-size: 12px; color: #94a3b8; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .badge {
+      padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .badge-sim { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
+    .badge-time { background: #0f172a; color: #38bdf8; border: 1px solid #0284c7; }
+    .badge-conn-ok { background: #064e3b; color: #6ee7b7; border: 1px solid #10b981; }
+    .badge-conn-off { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
+    button#btn-offline {
+      background: #dc2626; color: white; border: none; padding: 7px 13px; border-radius: 6px;
+      font-size: 12px; font-weight: 700; cursor: pointer; transition: 0.2s;
+    }
+    button#btn-offline.recover { background: #059669; }
+    #offline-banner {
+      display: none; background: #fef08a; color: #713f12; padding: 9px 18px;
+      font-size: 13px; font-weight: 700; border-bottom: 2px solid #eab308;
+      align-items: center; justify-content: space-between;
+    }
+    main { flex: 1; display: grid; grid-template-columns: 1.55fr 1fr; overflow: hidden; }
+    #map-wrap { position: relative; width: 100%; height: 100%; border-right: 1px solid #334155; }
+    #map { width: 100%; height: 100%; }
+    .legend {
+      position: absolute; bottom: 18px; left: 14px; z-index: 999;
+      background: rgba(15, 23, 42, 0.92); border: 1px solid #475569;
+      padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+    }
+    .dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; }
+    .sidebar { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; background: #0f172a; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; }
+    .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: #94a3b8; margin-bottom: 8px; }
+    .alert-box {
+      padding: 10px 12px; border-radius: 8px; background: #451a03; border: 1px solid #f59e0b;
+      display: flex; align-items: flex-start; gap: 10px;
+    }
+    .alert-icon { font-size: 22px; }
+    .alert-title { font-size: 15px; font-weight: 800; color: #fcd34d; }
+    .alert-sub { font-size: 12px; color: #fde68a; margin-top: 2px; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .metric { background: #0f172a; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; }
+    .metric span { font-size: 11px; color: #94a3b8; display: block; }
+    .metric strong { font-size: 16px; color: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid #334155; }
+    th { color: #94a3b8; font-weight: 600; }
+    .pill { background: #0369a1; color: #e0f2fe; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+    footer {
+      background: #1e293b; border-top: 1px solid #334155; padding: 6px 18px;
+      font-size: 11px; color: #94a3b8; display: flex; justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>🛰️ COMMAND CENTER PEMANTAUAN BANJIR — KABUPATEN SINTANG</h1>
+      <p>Pertemuan Sungai Kapuas &amp; Melawi • Integrasi PostGIS &amp; Ambang Hidrologi P90</p>
+    </div>
+    <div class="controls">
+      <span class="badge badge-sim">🏷️ LABEL: SIMULASI &amp; DATA HISTORIS</span>
+      <span class="badge badge-time" id="clock-wib">Memuat waktu WIB...</span>
+      <span class="badge badge-conn-ok" id="conn-badge">🟢 Terhubung ke PostGIS</span>
+      <button id="btn-offline" onclick="toggleOffline()">🔌 Simulasi Putus Koneksi</button>
+    </div>
+  </header>
+
+  <div id="offline-banner">
+    <span>⚠️ KONEKSI TERPUTUS — Menampilkan Data Terakhir (Cache Lokal Aktif). Peta spasial tetap beroperasi.</span>
+    <span id="last-sync-text">Sinkronisasi terakhir: -</span>
+  </div>
+
+  <main>
+    <div id="map-wrap">
+      <div id="map"></div>
+      <div class="legend">
+        <div><span class="dot" style="background:#ef4444;border:1px solid #fca5a5;"></span>Zona Genangan Banjir</div>
+        <div><span class="dot" style="background:rgba(56,189,248,0.25);border:1px solid #38bdf8;"></span>Batas Administrasi Desa</div>
+        <div><span class="dot" style="background:#10b981;border-radius:50%;"></span>Fasilitas Umum Vital (OSM)</div>
+        <div><span class="dot" style="background:#f59e0b;border-radius:50%;"></span>Titik Pantau Sungai (GloFAS)</div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="card">
+        <h2>Status Peringatan Dini &amp; Hidrologi</h2>
+        <div class="alert-box">
+          <div class="alert-icon" id="status-icon">⚠️</div>
+          <div>
+            <div class="alert-title" id="status-title">STATUS: MEMUAT...</div>
+            <div class="alert-sub" id="status-desc">Menghubungkan ke basis data Supabase PostGIS...</div>
+          </div>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <span>Debit Sungai Terpantau</span>
+            <strong id="val-debit">- m³/s</strong>
+          </div>
+          <div class="metric">
+            <span>Ambang Siaga (Persentil-90)</span>
+            <strong id="val-ambang">6.03 m³/s</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Desa Terdampak Genangan (ST_Intersects)</h2>
+        <table>
+          <thead><tr><th>Desa / Kelurahan</th><th>Zona</th><th>Luas (ha)</th></tr></thead>
+          <tbody id="tbl-desa"><tr><td colspan="3">Memuat analisis PostGIS...</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Fasilitas Vital &le; 1.000 m (ST_DWithin)</h2>
+        <table>
+          <thead><tr><th>Fasilitas Umum</th><th>Kategori</th><th>Jarak</th></tr></thead>
+          <tbody id="tbl-fasilitas"><tr><td colspan="3">Memuat jarak fasilitas...</td></tr></tbody>
+        </table>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <span>Atribusi Data: GloFAS / Open-Meteo (2015–2026) • OpenStreetMap (ODbL) • Data Sensor &amp; Genangan: Simulasi Akademik</span>
+    <span>Zona Waktu Operasional: WIB (UTC+7)</span>
+  </footer>
+
+  <script>
+    const map = L.map('map').setView([0.068, 111.498], 13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const layerGroup = L.layerGroup().addTo(map);
+    let simulatedOffline = false;
+    let lastValidPayload = null;
+    let lastSyncWib = "-";
+
+    function updateClockWIB() {
+      const now = new Date();
+      const fmt = new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).format(now);
+      document.getElementById('clock-wib').textContent = `🕒 ${fmt} WIB`;
+    }
+    setInterval(updateClockWIB, 1000);
+    updateClockWIB();
+
+    function renderDashboard(data) {
+      const h = data.hidrologi;
+      document.getElementById('status-icon').textContent = h.icon;
+      document.getElementById('status-title').textContent = `STATUS: ${h.level} — ${h.stasiun}`;
+      document.getElementById('status-desc').textContent = h.deskripsi;
+      document.getElementById('val-debit').textContent = `${h.debit_m3s} m³/s`;
+      document.getElementById('val-ambang').textContent = `${h.ambang_m3s} m³/s`;
+
+      const tblDesa = document.getElementById('tbl-desa');
+      tblDesa.innerHTML = data.analisis.desa_terdampak.map(d => `
+        <tr>
+          <td><strong>${d.nama_desa}</strong></td>
+          <td>${d.nama_zona}</td>
+          <td><span class="pill">${d.luas_genangan_ha} ha</span></td>
+        </tr>
+      `).join('') || '<tr><td colspan="3">Tidak ada irisan genangan</td></tr>';
+
+      const tblFas = document.getElementById('tbl-fasilitas');
+      const seen = new Set();
+      const uniqueFas = data.analisis.fasilitas_dekat.filter(f => {
+        if (seen.has(f.nama_fasilitas)) return false;
+        seen.add(f.nama_fasilitas);
+        return true;
+      });
+      tblFas.innerHTML = uniqueFas.map(f => `
+        <tr>
+          <td>${f.nama_fasilitas}</td>
+          <td>${f.jenis_fasilitas}</td>
+          <td><strong>${f.jarak_meter} m</strong></td>
+        </tr>
+      `).join('') || '<tr><td colspan="3">Tidak ada fasilitas dalam 1.000 m</td></tr>';
+
+      layerGroup.clearLayers();
+      const bounds = [];
+
+      (data.spasial.desa || []).forEach(item => {
+        if (!item.geojson) return;
+        const lyr = L.geoJSON(item.geojson, {
+          style: { color: '#38bdf8', weight: 1.5, fillColor: '#0284c7', fillOpacity: 0.14 }
+        }).bindPopup(`<strong>Desa ${item.nama}</strong><br/>Kec. ${item.kecamatan || 'Sintang'}`);
+        lyr.addTo(layerGroup);
+        bounds.push(lyr.getBounds());
+      });
+
+      (data.spasial.zona_genangan || []).forEach(item => {
+        if (!item.geojson) return;
+        const lyr = L.geoJSON(item.geojson, {
+          style: { color: '#ef4444', weight: 2, fillColor: '#dc2626', fillOpacity: 0.42 }
+        }).bindPopup(`<strong>⚠️ ${item.nama}</strong><br/>Status: Zona Genangan Aktif (Simulasi)`);
+        lyr.addTo(layerGroup);
+        bounds.push(lyr.getBounds());
+      });
+
+      (data.spasial.fasilitas || []).forEach(item => {
+        if (!item.geojson || !item.geojson.coordinates) return;
+        const [lon, lat] = item.geojson.coordinates;
+        L.circleMarker([lat, lon], {
+          radius: 7, color: '#ecfdf5', weight: 2, fillColor: '#10b981', fillOpacity: 0.95
+        }).bindPopup(`<strong>🏥 ${item.nama}</strong><br/>Jenis: ${item.jenis}`).addTo(layerGroup);
+      });
+
+      (data.spasial.titik_sungai || []).forEach(item => {
+        if (!item.geojson || !item.geojson.coordinates) return;
+        const [lon, lat] = item.geojson.coordinates;
+        L.circleMarker([lat, lon], {
+          radius: 9, color: '#fef3c7', weight: 2, fillColor: '#f59e0b', fillOpacity: 1
+        }).bindPopup(`<strong>🌊 ${item.nama}</strong><br/>Ambang Siaga: ${item.ambang_debit_m3s} m³/s`).addTo(layerGroup);
+      });
+
+      if (bounds.length > 0 && !window._zoomed) {
+        let full = bounds[0];
+        bounds.slice(1).forEach(b => full.extend(b));
+        map.fitBounds(full, { padding: [24, 24] });
+        window._zoomed = true;
+      }
+    }
+
+    async function fetchData() {
+      if (simulatedOffline) return;
+      try {
+        const res = await fetch('/api/dashboard');
+        const json = await res.json();
+        if (json.status === 'ok') {
+          lastValidPayload = json;
+          lastSyncWib = json.waktu_wib;
+          renderDashboard(json);
+        }
+      } catch (e) {
+        if (lastValidPayload) renderDashboard(lastValidPayload);
+      }
+    }
+
+    function toggleOffline() {
+      simulatedOffline = !simulatedOffline;
+      const btn = document.getElementById('btn-offline');
+      const banner = document.getElementById('offline-banner');
+      const badge = document.getElementById('conn-badge');
+
+      if (simulatedOffline) {
+        btn.textContent = '🔄 Pulihkan Koneksi';
+        btn.classList.add('recover');
+        banner.style.display = 'flex';
+        document.getElementById('last-sync-text').textContent = `Sinkronisasi terakhir: ${lastSyncWib}`;
+        badge.className = 'badge badge-conn-off';
+        badge.textContent = '🔴 Offline (Data Terakhir)';
+        if (lastValidPayload) renderDashboard(lastValidPayload);
+      } else {
+        btn.textContent = '🔌 Simulasi Putus Koneksi';
+        btn.classList.remove('recover');
+        banner.style.display = 'none';
+        badge.className = 'badge badge-conn-ok';
+        badge.textContent = '🟢 Terhubung ke PostGIS';
+        fetchData();
+      }
+    }
+
+    fetchData();
+    setInterval(fetchData, 15000);
+  </script>
+</body>
+</html>
